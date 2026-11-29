@@ -46,9 +46,15 @@ func TestWallLimit(t *testing.T) {
 	}
 }
 
+// TestWallKill's limit counts from the request's read, so it covers the
+// run's setup before the test saves its artifact: about 10 ms on an arm64
+// host under the race detector, where a limit of 10 ms killed the run
+// before the save once in two, and on the slower amd64 runner more than
+// 200 ms once (djosh34/tigerstore#766). 2 s leaves ten times that; the
+// test spins until the kill either way.
 func TestWallKill(t *testing.T) {
 	mt := metatesting.ForCurrentPackage(t)
-	run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: 200 * time.Millisecond})
+	run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
