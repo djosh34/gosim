@@ -317,10 +317,12 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		_, _ = metatesting.ForCurrentPackage(t).RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: time.Hour})
 		return
 	}
-	// -test.count=1 has the parent build the prepared binary itself
-	// (metatesting's uncached run), whatever ran before this test.
-	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$", "-test.count=1")
+	// The prepared binary is built, or found, before the parent looks
+	// for it; what the parent says goes to the test's output.
+	metatesting.ForCurrentPackage(t)
+	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$")
 	parent.Env = append(os.Environ(), "TESTINGPARENT=1")
+	parent.Stderr = os.Stderr
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -329,6 +331,12 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		_ = parent.Wait()
 		close(waited)
 	}()
+	// On a failure below, the parent and its spinning child do not run
+	// on until their limit of an hour.
+	t.Cleanup(func() {
+		_ = parent.Process.Kill()
+		<-waited
+	})
 	child := spinningChild(t, parent.Process.Pid, waited)
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 	if err := parent.Process.Kill(); err != nil {
