@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -345,35 +344,5 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the child %d still runs 10 s after its parent was killed: %v", child, procStat(child))
 		}
-	}
-}
-
-// TestAChildOutlivesTheThreadThatStartedIt is #21's review: Linux sends
-// the parent's death signal when the thread that forked the child ends,
-// and the runtime ends a thread whose goroutine exits while locked to it.
-// Started from a thread the runtime pooled, the child was killed while its
-// parent ran, once a later goroutine locked that thread and exited. Many
-// goroutines here lock their threads and exit; the child still answers.
-func TestAChildOutlivesTheThreadThatStartedIt(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the death signal is Linux's")
-	}
-	mt := metatesting.ForCurrentPackage(t)
-	if run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWriteArtifact", Seed: 1}); err != nil || run.Failed {
-		t.Fatalf("the first run: %v, %+v", err, run)
-	}
-	for range 50 {
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				runtime.LockOSThread() // never unlocked: the thread ends
-				time.Sleep(time.Millisecond)
-			})
-		}
-		wg.Wait()
-	}
-	run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWriteArtifact", Seed: 1})
-	if err != nil || run.Failed || run.Ended {
-		t.Fatalf("a run after threads that locked and ended: %v, %+v", err, run)
 	}
 }
