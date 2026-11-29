@@ -385,7 +385,15 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 		Tok: token.DEFINE,
 		Rhs: []dst.Expr{x, index},
 	}
-	c.InsertBefore(copyVarsStmt)
+	// A statement alone in a clause, an if, for or switch statement's init
+	// or a for statement's post, is in no statement list to put the copies
+	// before: InsertBefore panicked (djosh34/tigerstore#1032). There both
+	// go into a function literal called at once, one simple statement,
+	// which evaluates the map, the key and the value in the same order.
+	inList := c.Index() >= 0
+	if inList {
+		c.InsertBefore(copyVarsStmt)
+	}
 
 	writeExpr := &dst.CallExpr{
 		Fun: &dst.SelectorExpr{
@@ -409,11 +417,20 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 			},
 		},
 	}
+	var stmtExpr dst.Expr = writeExpr
+	if !inList {
+		stmtExpr = &dst.CallExpr{
+			Fun: &dst.FuncLit{
+				Type: &dst.FuncType{Params: &dst.FieldList{}},
+				Body: &dst.BlockStmt{List: []dst.Stmt{copyVarsStmt, &dst.ExprStmt{X: writeExpr}}},
+			},
+		}
+	}
 	c.Replace(&dst.ExprStmt{
 		Decs: dst.ExprStmtDecorations{
 			NodeDecs: *c.Node().Decorations(),
 		},
-		X: writeExpr,
+		X: stmtExpr,
 	})
 }
 

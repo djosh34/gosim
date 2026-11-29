@@ -46,6 +46,49 @@ func TestMapRMW(t *testing.T) {
 	}
 }
 
+// TestMapRMWInAClause changes map elements in the clauses that hold a
+// single statement, not a list: an if statement's and a switch
+// statement's init, and a for statement's init and post. The translator
+// put the rewritten statement's temporaries before it with InsertBefore,
+// and build-tests panicked: "InsertBefore node not contained in slice"
+// (djosh34/tigerstore#1032).
+func TestMapRMWInAClause(t *testing.T) {
+	pins := map[int64]int{7: 2}
+	unpin := func(off int64) {
+		if pins[off]--; pins[off] == 0 {
+			delete(pins, off)
+		}
+	}
+	unpin(7)
+	if pins[7] != 1 {
+		t.Errorf("after one unpin: %v", pins)
+	}
+	unpin(7)
+	if _, ok := pins[7]; ok || len(pins) != 0 {
+		t.Errorf("after two unpins: %v", pins)
+	}
+
+	m := map[string]int{}
+	n := 0
+	for m["a"] += 10; m["a"] < 13; m["a"]++ {
+		n++
+	}
+	if m["a"] != 13 || n != 3 {
+		t.Errorf("for clauses: m %v, %d turns", m, n)
+	}
+	switch m["b"] <<= 1; m["b"] {
+	case 0:
+	default:
+		t.Errorf("switch init: %v", m)
+	}
+	// The map and the key are evaluated once each, before the value.
+	calls := 0
+	key := func() string { calls++; return "c" }
+	if m[key()] -= 4; m["c"] != -4 || calls != 1 {
+		t.Errorf("once each: m %v, %d calls", m, calls)
+	}
+}
+
 func TestMapSmallLen(t *testing.T) {
 	m := make(map[int]int)
 	m[1] = 3
