@@ -375,6 +375,16 @@ func isOpAssign(tok token.Token) (token.Token, bool) {
 	return out, ok
 }
 
+// callFuncLit is a call of a function literal that runs stmts: one simple
+// statement in their place where a statement list is not, as in an if,
+// for or switch statement's clauses.
+func callFuncLit(stmts []dst.Stmt) dst.Expr {
+	return &dst.CallExpr{Fun: &dst.FuncLit{
+		Type: &dst.FuncType{Params: &dst.FieldList{}},
+		Body: &dst.BlockStmt{List: stmts},
+	}}
+}
+
 func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst.Expr, op token.Token, val dst.Expr) {
 	suffix := t.suffix()
 	keyName := "key" + suffix
@@ -419,12 +429,7 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 	}
 	var stmtExpr dst.Expr = writeExpr
 	if !inList {
-		stmtExpr = &dst.CallExpr{
-			Fun: &dst.FuncLit{
-				Type: &dst.FuncType{Params: &dst.FieldList{}},
-				Body: &dst.BlockStmt{List: []dst.Stmt{copyVarsStmt, &dst.ExprStmt{X: writeExpr}}},
-			},
-		}
+		stmtExpr = callFuncLit([]dst.Stmt{copyVarsStmt, &dst.ExprStmt{X: writeExpr}})
 	}
 	c.Replace(&dst.ExprStmt{
 		Decs: dst.ExprStmtDecorations{
@@ -549,11 +554,7 @@ func (t *packageTranslator) rewriteMapAssign(c *dstutil.Cursor) {
 		// The assignment is not in a list of statements, as in
 		// "if m[x], err = f(); err != nil". Run the statements in a
 		// function literal instead.
-		stmts := append(append(before, assignStmt), after...)
-		c.Replace(&dst.ExprStmt{X: &dst.CallExpr{Fun: &dst.FuncLit{
-			Type: &dst.FuncType{Params: &dst.FieldList{}},
-			Body: &dst.BlockStmt{List: stmts},
-		}}})
+		c.Replace(&dst.ExprStmt{X: callFuncLit(append(append(before, assignStmt), after...))})
 		return
 	}
 	for _, stmt := range before {
