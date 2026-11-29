@@ -80,11 +80,11 @@ func copyFile(from, to string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
-	if _, err := io.Copy(dst, src); err != nil {
-		return err
-	}
-	return nil
+	// A write the file system reports only as the file closes, as a full
+	// disk may, fails the copy: a binary cut short is never renamed over
+	// a good one (replaceFile).
+	_, err = io.Copy(dst, src)
+	return errors.Join(err, dst.Close())
 }
 
 func copyFileIfChanged(src, dst string, perm fs.FileMode) error {
