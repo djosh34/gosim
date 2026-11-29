@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -109,7 +110,7 @@ func TestCPUKillStarved(t *testing.T) {
 		run, err = mt.RunQuiet(&metatesting.RunConfig{Test: "TestCPUFor", Seed: 1, ExtraEnv: []string{"TESTINGCPUFOR=1"}, CPUKill: 4 * time.Second, WallKill: time.Hour})
 	}()
 	// Stop the test binary whose run spins.
-	pid := spinningChild(t, done)
+	pid := spinningChild(t, os.Getpid(), done)
 	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
@@ -154,8 +155,8 @@ func procCPU(t *testing.T, pid int) time.Duration {
 // binary and has used 500 ms of CPU time since the wait began: the one
 // whose run spins, not an idle binary another test left. It fails the test
 // if done closes first.
-func spinningChild(t *testing.T, done <-chan struct{}) int {
-	self := strconv.Itoa(os.Getpid())
+func spinningChild(t *testing.T, parent int, done <-chan struct{}) int {
+	self := strconv.Itoa(parent)
 	start := make(map[int]time.Duration)
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		select {
@@ -290,5 +291,56 @@ func TestPanicLog(t *testing.T) {
 	}
 	if checksums[0] != checksums[1] {
 		t.Errorf("two runs of a panic gave different checksums")
+	}
+}
+
+// TestAChildEndsWithItsParent is djosh34/tigerstore#1013: a test binary
+// that metatesting started outlived a parent killed outright, as a
+// timed-out `go test` is, which runs no cleanup. One that spins never
+// ends, and one that is stopped (TestCPUKillStarved) stays stopped, and
+// either holds the prepared binary. This test runs itself as a parent
+// whose run spins, kills that parent, and checks that the child ends.
+func TestAChildEndsWithItsParent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the child through /proc")
+	}
+	if os.Getenv("TESTINGPARENT") == "1" {
+		// The parent: its run spins until a limit of an hour.
+		_, _ = metatesting.ForCurrentPackage(t).RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: time.Hour})
+		return
+	}
+	// The prepared binary is built, or found, before the parent looks
+	// for it; what the parent says goes to the test's output.
+	metatesting.ForCurrentPackage(t)
+	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$")
+	parent.Env = append(os.Environ(), "TESTINGPARENT=1")
+	parent.Stderr = os.Stderr
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		_ = parent.Wait()
+		close(waited)
+	}()
+	// On a failure below, the parent and its spinning child do not run
+	// on until their limit of an hour.
+	t.Cleanup(func() {
+		_ = parent.Process.Kill()
+		<-waited
+	})
+	child := spinningChild(t, parent.Process.Pid, waited)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-waited
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if f := procStat(child); len(f) == 0 || f[0] == "Z" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the child %d still runs 10 s after its parent was killed: %v", child, procStat(child))
+		}
 	}
 }
