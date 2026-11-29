@@ -80,11 +80,11 @@ func copyFile(from, to string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
-	if _, err := io.Copy(dst, src); err != nil {
-		return err
-	}
-	return nil
+	// A write the file system reports only as the file closes, as a full
+	// disk may, fails the copy: a binary cut short is never renamed over
+	// a good one (replaceFile).
+	_, err = io.Copy(dst, src)
+	return errors.Join(err, dst.Close())
 }
 
 func copyFileIfChanged(src, dst string, perm fs.FileMode) error {
@@ -104,10 +104,33 @@ func copyFileIfChanged(src, dst string, perm fs.FileMode) error {
 		}
 	}
 
-	if err := copyFile(src, dst, perm); err != nil {
+	return replaceFile(src, dst, perm)
+}
+
+// replaceFile copies src to a new file next to dst, then renames it over
+// dst. Opened in place, a test binary that a process still runs, as the
+// child of a metatest whose parent ended first, is "text file busy", and
+// build-tests failed (djosh34/tigerstore#1009); the process that runs the
+// old one keeps it.
+func replaceFile(src, dst string, perm fs.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp-*")
+	if err != nil {
 		return err
 	}
-
+	tmpName := tmp.Name()
+	if err := tmp.Close(); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
+	if err := copyFile(src, tmpName, perm); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
+	// CreateTemp made it 0o600; copyFile's perm applies only to a new file.
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return errors.Join(err, os.Remove(tmpName))
+	}
 	return nil
 }
 
