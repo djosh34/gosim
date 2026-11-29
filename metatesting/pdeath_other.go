@@ -4,6 +4,6 @@ package metatesting
 
 import "os/exec"
 
-// endWithParent does nothing where the parent's death signal is not
-// Linux's (pdeath_linux.go).
-func endWithParent(*exec.Cmd) {}
+// startChild starts the test binary cmd. Elsewhere than on Linux, nothing
+// kills it when its parent dies (pdeath_linux.go).
+func startChild(cmd *exec.Cmd, _ <-chan struct{}) error { return cmd.Start() }

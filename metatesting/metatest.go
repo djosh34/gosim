@@ -85,6 +85,8 @@ type MetaT struct {
 	// its test binary, after which ForOtherPackage starts a new one.
 	key  string
 	dead error
+	// ended is closed once the test binary ended (startChild).
+	ended chan struct{}
 }
 
 var (
@@ -109,6 +111,12 @@ func (r *MetaT) fail(err error) error {
 		}
 	}
 	r.dead = fmt.Errorf("the test binary ended: %w", errors.Join(err, ferr, r.cmd.Wait()))
+	// fail may run again, as on a run's error and then a test's cleanup.
+	select {
+	case <-r.ended:
+	default:
+		close(r.ended)
+	}
 	runnerMapMu.Lock()
 	if runnerMap[r.key] == r {
 		delete(runnerMap, r.key)
@@ -165,7 +173,6 @@ func forwardStderr(stderr io.Reader, marks chan<- error) {
 
 func newRunner(path string) (*MetaT, error) {
 	cmd := exec.Command(path, "-metatest")
-	endWithParent(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -179,7 +186,8 @@ func newRunner(path string) (*MetaT, error) {
 		return nil, err
 	}
 
-	if err := cmd.Start(); err != nil {
+	ended := make(chan struct{})
+	if err := startChild(cmd, ended); err != nil {
 		return nil, err
 	}
 	marks := make(chan error, 1)
@@ -194,6 +202,7 @@ func newRunner(path string) (*MetaT, error) {
 		w:     w,
 		r:     r,
 		marks: marks,
+		ended: ended,
 	}, nil
 }
 
