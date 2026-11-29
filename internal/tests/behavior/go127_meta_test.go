@@ -6,9 +6,13 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -232,5 +236,111 @@ func TestMaphashComparable(t *testing.T) {
 	}
 	if want := "unimplemented hook: hash/maphash.comparableHashUnimplemented"; !run.Failed || run.Err != want {
 		t.Errorf("got failed %v, err %q; want err %q\n%s", run.Failed, run.Err, want, run.LogOutput)
+	}
+}
+
+// procStat returns the fields of /proc/<pid>/stat after the command, which
+// is in parentheses: the state, the parent's pid, and so on.
+func procStat(pid int) []string {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+}
+
+// procCPU returns the CPU time the process pid used so far.
+func procCPU(t *testing.T, pid int) time.Duration {
+	f := procStat(pid)
+	if len(f) < 13 {
+		t.Fatalf("no process %d", pid)
+	}
+	// utime and stime, in clock ticks of 1/100 s.
+	utime, _ := strconv.ParseInt(f[11], 10, 64)
+	stime, _ := strconv.ParseInt(f[12], 10, 64)
+	return time.Duration(utime+stime) * 10 * time.Millisecond
+}
+
+// spinningChild waits for a child of this process that is a metatest
+// binary and has used 500 ms of CPU time since the wait began: the one
+// whose run spins, not an idle binary another test left. It fails the test
+// if done closes first.
+func spinningChild(t *testing.T, parent int, done <-chan struct{}) int {
+	self := strconv.Itoa(parent)
+	start := make(map[int]time.Duration)
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		select {
+		case <-done:
+			t.Fatal("the run ended before its process was stopped")
+		default:
+		}
+		procs, err := os.ReadDir("/proc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range procs {
+			pid, err := strconv.Atoi(p.Name())
+			if err != nil {
+				continue
+			}
+			f := procStat(pid)
+			if len(f) < 2 || f[0] == "Z" || f[1] != self {
+				continue
+			}
+			if cmd, err := os.ReadFile(filepath.Join("/proc", p.Name(), "cmdline")); err != nil || !bytes.Contains(cmd, []byte("-metatest")) {
+				continue
+			}
+			cpu := procCPU(t, pid)
+			if s, ok := start[pid]; !ok {
+				start[pid] = cpu
+			} else if cpu-s >= 500*time.Millisecond {
+				return pid
+			}
+		}
+	}
+	t.Fatal("no metatest binary under this process spins")
+	return 0
+}
+
+// TestAChildEndsWithItsParent is djosh34/tigerstore#1013: a test binary
+// that metatesting started outlived a parent killed outright, as a
+// timed-out `go test` is, which runs no cleanup. One that spins never
+// ends, and one that is stopped (TestCPUKillStarved) stays stopped, and
+// either holds the prepared binary. This test runs itself as a parent
+// whose run spins, kills that parent, and checks that the child ends.
+func TestAChildEndsWithItsParent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the child through /proc")
+	}
+	if os.Getenv("TESTINGPARENT") == "1" {
+		// The parent: its run spins until a limit of an hour.
+		_, _ = metatesting.ForCurrentPackage(t).RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: time.Hour})
+		return
+	}
+	// -test.count=1 has the parent build the prepared binary itself
+	// (metatesting's uncached run), whatever ran before this test.
+	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$", "-test.count=1")
+	parent.Env = append(os.Environ(), "TESTINGPARENT=1")
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		_ = parent.Wait()
+		close(waited)
+	}()
+	child := spinningChild(t, parent.Process.Pid, waited)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-waited
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if f := procStat(child); len(f) == 0 || f[0] == "Z" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the child %d still runs 10 s after its parent was killed: %v", child, procStat(child))
+		}
 	}
 }

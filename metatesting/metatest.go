@@ -169,6 +169,7 @@ func forwardStderr(stderr io.Reader, marks chan<- error) {
 
 func newRunner(path string) (*MetaT, error) {
 	cmd := exec.Command(path, "-metatest")
+	endWithParent(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
