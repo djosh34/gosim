@@ -198,8 +198,10 @@ func Stacks() []byte {
 
 // Reseed sets the run's random stream from seed, as a run that starts with
 // seed sets it: the scheduler's picks and every random value drawn after
-// it, by math/rand, math/rand/v2, crypto/rand, select and new maps, come
-// from seed. A simulation calls it to start a part of a run that must
+// it, by math/rand's and math/rand/v2's package-level functions,
+// crypto/rand, select and new maps, come from seed. A source of its own,
+// such as rand.New(rand.NewPCG(a, b)), draws from its own state, not the
+// stream: Reseed does not reset it. A simulation calls it to start a part of a run that must
 // replay alone, such as each of many scenarios that start from one
 // shared state. The part replays alone when it starts in the same state
 // each time: at the same simulated time, with no other goroutine
@@ -207,7 +209,11 @@ func Stacks() []byte {
 // reads made before Reseed, such as a map's order, a hash seed or bytes a
 // math/rand source buffered. Timers due at the same time fire in the
 // order they were set, whatever the heap held before. Goroutine IDs keep
-// counting, so logs and the run's checksum still differ.
+// counting, so logs and the run's checksum still differ. A pick among the
+// goroutines, as the nemesis package makes (PickRandomOtherGoroutine),
+// chooses among every goroutine alive, also those blocked since before
+// Reseed: a part that uses it replays alone only when the same goroutines
+// are alive when it starts.
 func Reseed(seed int64) {
 	gosimruntime.Reseed(seed)
 }
