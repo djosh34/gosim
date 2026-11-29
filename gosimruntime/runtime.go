@@ -959,6 +959,11 @@ func runTimerCalls(machine *Machine) {
 	}
 }
 
+// PickRandomOtherGoroutine returns the ID of a goroutine other than the
+// caller, picked from the run's random stream among every goroutine alive:
+// runnable or blocked, also those started before a Reseed. There must be
+// another.
+//
 // Marked go:norace to return result.
 //
 //go:norace
