@@ -311,7 +311,9 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		_, _ = metatesting.ForCurrentPackage(t).RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: time.Hour})
 		return
 	}
-	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$")
+	// -test.count=1 has the parent build the prepared binary itself
+	// (metatesting's uncached run), whatever ran before this test.
+	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$", "-test.count=1")
 	parent.Env = append(os.Environ(), "TESTINGPARENT=1")
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
