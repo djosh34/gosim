@@ -375,6 +375,16 @@ func isOpAssign(tok token.Token) (token.Token, bool) {
 	return out, ok
 }
 
+// callFuncLit is a call of a function literal that runs stmts: one simple
+// statement in their place where a statement list is not, as in an if,
+// for or switch statement's clauses.
+func callFuncLit(stmts []dst.Stmt) dst.Expr {
+	return &dst.CallExpr{Fun: &dst.FuncLit{
+		Type: &dst.FuncType{Params: &dst.FieldList{}},
+		Body: &dst.BlockStmt{List: stmts},
+	}}
+}
+
 func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst.Expr, op token.Token, val dst.Expr) {
 	suffix := t.suffix()
 	keyName := "key" + suffix
@@ -385,7 +395,15 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 		Tok: token.DEFINE,
 		Rhs: []dst.Expr{x, index},
 	}
-	c.InsertBefore(copyVarsStmt)
+	// A statement alone in a clause, an if, for or switch statement's init
+	// or a for statement's post, is in no statement list to put the copies
+	// before: InsertBefore panicked (djosh34/tigerstore#1032). There both
+	// go into a function literal called at once, one simple statement,
+	// which evaluates the map, the key and the value in the same order.
+	inList := c.Index() >= 0
+	if inList {
+		c.InsertBefore(copyVarsStmt)
+	}
 
 	writeExpr := &dst.CallExpr{
 		Fun: &dst.SelectorExpr{
@@ -409,11 +427,15 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 			},
 		},
 	}
+	var stmtExpr dst.Expr = writeExpr
+	if !inList {
+		stmtExpr = callFuncLit([]dst.Stmt{copyVarsStmt, &dst.ExprStmt{X: writeExpr}})
+	}
 	c.Replace(&dst.ExprStmt{
 		Decs: dst.ExprStmtDecorations{
 			NodeDecs: *c.Node().Decorations(),
 		},
-		X: writeExpr,
+		X: stmtExpr,
 	})
 }
 
@@ -532,11 +554,7 @@ func (t *packageTranslator) rewriteMapAssign(c *dstutil.Cursor) {
 		// The assignment is not in a list of statements, as in
 		// "if m[x], err = f(); err != nil". Run the statements in a
 		// function literal instead.
-		stmts := append(append(before, assignStmt), after...)
-		c.Replace(&dst.ExprStmt{X: &dst.CallExpr{Fun: &dst.FuncLit{
-			Type: &dst.FuncType{Params: &dst.FieldList{}},
-			Body: &dst.BlockStmt{List: stmts},
-		}}})
+		c.Replace(&dst.ExprStmt{X: callFuncLit(append(append(before, assignStmt), after...))})
 		return
 	}
 	for _, stmt := range before {
