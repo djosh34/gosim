@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -311,10 +312,12 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		_, _ = metatesting.ForCurrentPackage(t).RunQuiet(&metatesting.RunConfig{Test: "TestWallKill", Seed: 1, ExtraEnv: []string{"TESTINGWALL=1"}, WallKill: time.Hour})
 		return
 	}
-	// -test.count=1 has the parent build the prepared binary itself
-	// (metatesting's uncached run), whatever ran before this test.
-	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$", "-test.count=1")
+	// The prepared binary is built, or found, before the parent looks
+	// for it; what the parent says goes to the test's output.
+	metatesting.ForCurrentPackage(t)
+	parent := exec.Command(os.Args[0], "-test.run=^TestAChildEndsWithItsParent$")
 	parent.Env = append(os.Environ(), "TESTINGPARENT=1")
+	parent.Stderr = os.Stderr
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +326,12 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		_ = parent.Wait()
 		close(waited)
 	}()
+	// On a failure below, the parent and its spinning child do not run
+	// on until their limit of an hour.
+	t.Cleanup(func() {
+		_ = parent.Process.Kill()
+		<-waited
+	})
 	child := spinningChild(t, parent.Process.Pid, waited)
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 	if err := parent.Process.Kill(); err != nil {
@@ -336,5 +345,35 @@ func TestAChildEndsWithItsParent(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the child %d still runs 10 s after its parent was killed: %v", child, procStat(child))
 		}
+	}
+}
+
+// TestAChildOutlivesTheThreadThatStartedIt is #21's review: Linux sends
+// the parent's death signal when the thread that forked the child ends,
+// and the runtime ends a thread whose goroutine exits while locked to it.
+// Started from a thread the runtime pooled, the child was killed while its
+// parent ran, once a later goroutine locked that thread and exited. Many
+// goroutines here lock their threads and exit; the child still answers.
+func TestAChildOutlivesTheThreadThatStartedIt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the death signal is Linux's")
+	}
+	mt := metatesting.ForCurrentPackage(t)
+	if run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWriteArtifact", Seed: 1}); err != nil || run.Failed {
+		t.Fatalf("the first run: %v, %+v", err, run)
+	}
+	for range 50 {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				runtime.LockOSThread() // never unlocked: the thread ends
+				time.Sleep(time.Millisecond)
+			})
+		}
+		wg.Wait()
+	}
+	run, err := mt.RunQuiet(&metatesting.RunConfig{Test: "TestWriteArtifact", Seed: 1})
+	if err != nil || run.Failed || run.Ended {
+		t.Fatalf("a run after threads that locked and ended: %v, %+v", err, run)
 	}
 }
