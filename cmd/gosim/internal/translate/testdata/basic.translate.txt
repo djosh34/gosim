@@ -499,7 +499,7 @@ func Globalmaptricky() {
 package basicgosim
 
 func Globalmaptricky() {
-	map3, key3 := GosimGlobals().globalmaptricky, "foo"
+	map3, key3 := GosimGlobals().globalmaptricky, string("foo")
 	map3.Set(key3, map3.Get(key3)+1)
 }
 -- go.go --
@@ -997,16 +997,16 @@ func Map() {
 	v, ok := m.GetOk(3)
 	v, ok = m.GetOk(3)
 	log.Println(v, ok)
-	map4, key4 := m, 0
+	map4, key4 := m, int(0)
 	map4.Set(key4, map4.Get(key4)+"lol")
 
 	var y, yOk = m.GetOk(9)
 	log.Println(y, yOk)
 
 	mi := gosimruntime.NewMap[int, int]()
-	map5, key5 := mi, 0
+	map5, key5 := mi, int(0)
 	map5.Set(key5, map5.Get(key5)+1)
-	map6, key6 := mi, 0
+	map6, key6 := mi, int(0)
 	map6.Set(key6, map6.Get(key6)-1)
 
 	map7, key7 := mi, mi.Get(0)
