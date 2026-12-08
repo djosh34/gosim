@@ -862,3 +862,26 @@ func TestMapMultiAssign(t *testing.T) {
 		t.Errorf("expected 7, got %s", foo)
 	}
 }
+
+// A map element changed in a statement that is in no list of statements,
+// as an if's, a switch's or a for's: the translator panicked on each
+// (djosh34/tigerstore#1032).
+func TestMapModifyOutsideAStatementList(t *testing.T) {
+	m := map[int]int{1: 2}
+	if m[1]--; m[1] != 1 {
+		t.Errorf("after m[1]-- in an if: expected 1, got %d", m[1])
+	}
+	if m[1] += 4; m[1] != 5 {
+		t.Errorf("after m[1] += 4 in an if: expected 5, got %d", m[1])
+	}
+	switch m[1]++; m[1] {
+	case 6:
+	default:
+		t.Errorf("after m[1]++ in a switch: expected 6, got %d", m[1])
+	}
+	for m[2] = 0; m[2] < 3; m[2]++ {
+	}
+	if m[2] != 3 {
+		t.Errorf("after m[2]++ in a for: expected 3, got %d", m[2])
+	}
+}

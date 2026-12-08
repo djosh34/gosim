@@ -385,7 +385,6 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 		Tok: token.DEFINE,
 		Rhs: []dst.Expr{x, index},
 	}
-	c.InsertBefore(copyVarsStmt)
 
 	writeExpr := &dst.CallExpr{
 		Fun: &dst.SelectorExpr{
@@ -409,6 +408,18 @@ func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst
 			},
 		},
 	}
+	if c.Index() < 0 {
+		// The statement is not in a list of statements, as in
+		// "if m[x]--; m[x] == 0": InsertBefore panics there
+		// (djosh34/tigerstore#1032). Run the statements in a function
+		// literal instead, as rewriteMapAssign does.
+		c.Replace(&dst.ExprStmt{X: &dst.CallExpr{Fun: &dst.FuncLit{
+			Type: &dst.FuncType{Params: &dst.FieldList{}},
+			Body: &dst.BlockStmt{List: []dst.Stmt{copyVarsStmt, &dst.ExprStmt{X: writeExpr}}},
+		}}})
+		return
+	}
+	c.InsertBefore(copyVarsStmt)
 	c.Replace(&dst.ExprStmt{
 		Decs: dst.ExprStmtDecorations{
 			NodeDecs: *c.Node().Decorations(),
