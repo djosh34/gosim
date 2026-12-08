@@ -375,6 +375,27 @@ func isOpAssign(tok token.Token) (token.Token, bool) {
 	return out, ok
 }
 
+// typedMapKey returns index, the translated index of the map element
+// node, converted to the map's key type if it is a constant: copied to a
+// variable of its own as it stands, an untyped constant took its default
+// type, and "m[4]++" on a map[int64]int did not compile
+// (djosh34/tigerstore#1032).
+func (t *packageTranslator) typedMapKey(node dst.Node, index dst.Expr) dst.Expr {
+	indexExpr, ok := dstutil.Unparen(node.(dst.Expr)).(*dst.IndexExpr)
+	if !ok {
+		return index
+	}
+	astExpr, ok := t.astMap.Nodes[indexExpr.Index].(ast.Expr)
+	if !ok || t.typesInfo.Types[astExpr].Value == nil {
+		return index
+	}
+	mapType, ok := t.isMapType(indexExpr.X)
+	if !ok {
+		return index
+	}
+	return &dst.CallExpr{Fun: t.makeTypeExpr(mapType.Type.Key()), Args: []dst.Expr{index}}
+}
+
 func (t *packageTranslator) replaceWithMapModify(c *dstutil.Cursor, x, index dst.Expr, op token.Token, val dst.Expr) {
 	suffix := t.suffix()
 	keyName := "key" + suffix
@@ -441,7 +462,7 @@ func (t *packageTranslator) rewriteMapAssign(c *dstutil.Cursor) {
 			token.DEC: token.SUB,
 		}[incDecStmt.Tok]
 
-		t.replaceWithMapModify(c, x, index, op, &dst.BasicLit{Kind: token.INT, Value: "1"})
+		t.replaceWithMapModify(c, x, t.typedMapKey(incDecStmt.X, index), op, &dst.BasicLit{Kind: token.INT, Value: "1"})
 		return
 	}
 
@@ -460,7 +481,7 @@ func (t *packageTranslator) rewriteMapAssign(c *dstutil.Cursor) {
 		if !ok {
 			return
 		}
-		t.replaceWithMapModify(c, x, index, op, assignStmt.Rhs[0])
+		t.replaceWithMapModify(c, x, t.typedMapKey(assignStmt.Lhs[0], index), op, assignStmt.Rhs[0])
 		return
 	}
 

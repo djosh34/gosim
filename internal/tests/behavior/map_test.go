@@ -885,3 +885,20 @@ func TestMapModifyOutsideAStatementList(t *testing.T) {
 		t.Errorf("after m[2]++ in a for: expected 3, got %d", m[2])
 	}
 }
+
+// A constant key keeps the map's key type when a change of its element is
+// rewritten: copied as it stood, 4 became an int, and the translated code
+// did not compile (djosh34/tigerstore#1032).
+func TestMapModifyConstantKey(t *testing.T) {
+	m := map[int64]int{4: 2}
+	m[4]++
+	m[4] += 2
+	if m[4]--; m[4] != 4 {
+		t.Errorf("expected 4, got %d", m[4])
+	}
+	n := map[any]int{}
+	n[4]++
+	if n[4] != 1 || n[int64(4)] != 0 {
+		t.Errorf("a constant key of a map[any]int took another type: %v", n)
+	}
+}
